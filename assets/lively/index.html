@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Neon Black</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #bg { position: fixed; inset: 0; background: #000 url("wallpaper.png") center / cover no-repeat; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="bg"></div>
+<canvas id="c"></canvas>
+<script>
+// Light animation: a slow red glow pulse along the slash and a few drifting embers.
+// Capped at 24 fps and paused when hidden, so it stays cheap on integrated graphics.
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+let W, H;
+function resize() { W = cv.width = innerWidth; H = cv.height = innerHeight; }
+addEventListener('resize', resize); resize();
+
+const N = 28;
+const embers = Array.from({ length: N }, () => spawn(true));
+function spawn(anyY) {
+  // embers start near the diagonal slash (x from 58% to 92% across the height)
+  const t = Math.random();
+  return {
+    x: (0.58 + 0.34 * t) * W + (Math.random() - 0.5) * 120,
+    y: anyY ? (1 - t) * H : H + 10,
+    vy: 0.25 + Math.random() * 0.5,
+    vx: (Math.random() - 0.5) * 0.2,
+    r: 0.8 + Math.random() * 1.8,
+    life: Math.random(),
+  };
+}
+
+let last = 0;
+function frame(ts) {
+  requestAnimationFrame(frame);
+  if (document.hidden || ts - last < 1000 / 24) return;
+  last = ts;
+  ctx.clearRect(0, 0, W, H);
+
+  // pulsing glow along the slash
+  const p = 0.35 + 0.25 * Math.sin(ts / 1400);
+  ctx.save();
+  ctx.globalAlpha = p;
+  ctx.strokeStyle = '#ff283c';
+  ctx.shadowColor = '#ff283c';
+  ctx.shadowBlur = 40;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(0.58 * W, H + 40);
+  ctx.lineTo(0.92 * W, -40);
+  ctx.stroke();
+  ctx.restore();
+
+  // embers
+  for (const e of embers) {
+    e.y -= e.vy; e.x += e.vx; e.life += 0.004;
+    if (e.y < -10 || e.life > 1) Object.assign(e, spawn(false), { life: 0 });
+    const a = Math.sin(Math.PI * e.life) * 0.9;
+    ctx.fillStyle = `rgba(255,60,70,${a})`;
+    ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2); ctx.fill();
+  }
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

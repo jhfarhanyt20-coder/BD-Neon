@@ -1,0 +1,14 @@
+# build output
+out/
+dist/
+app/thumb/
+app/payload.bin
+*.exe
+*.dll
+*.res
+*.o
+__pycache__/
+*.obj
+*.pdb
+*.lib
+*.exp

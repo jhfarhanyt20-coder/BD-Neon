@@ -1,0 +1,16 @@
+// Folder preview plates: back = 9100 + colour index, front = 9200 + colour index
+9100 ICON "thumb/back_0.ico"
+9101 ICON "thumb/back_1.ico"
+9102 ICON "thumb/back_2.ico"
+9103 ICON "thumb/back_3.ico"
+9104 ICON "thumb/back_4.ico"
+9200 ICON "thumb/front_0.ico"
+9201 ICON "thumb/front_1.ico"
+9202 ICON "thumb/front_2.ico"
+9203 ICON "thumb/front_3.ico"
+9204 ICON "thumb/front_4.ico"
+
+// Control Panel task pane fill (shell32 bitmap 633 is a white 1x1 pixel)
+9633 BITMAP "black1.bmp"
+// Control Panel header banner (shell32 bitmap 635 is a white 64x60 strip)
+9635 BITMAP "banner.bmp"
