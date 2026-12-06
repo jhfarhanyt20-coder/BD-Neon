@@ -978,6 +978,9 @@ static int RunHooker() {
             if (!want.empty() && want != lastBrowser) { HelperBrowserColors(want); lastBrowser = want; }
             // all-users shortcuts (Public Desktop, common Start Menu) need admin rights: tinted here
             if ((++ticks % 30) == 1 && RegGet(HKEY_CURRENT_USER, kRegKey, L"Installed", 0)) {
+                HANDLE m32 = OpenMutexW(SYNCHRONIZE, FALSE, L"BDNeon32_NeonBlackHookerMutex");  // keep the admin 32-bit partner alive
+                if (m32) CloseHandle(m32);
+                else StartHook32(L"NeonBlackHookerMutex");
                 TagDesktopFolders();  // as admin: Public Desktop and all users' Start Menu folders too
                 DWORD color = RegGet(HKEY_CURRENT_USER, kRegKey, L"Color", 0) % kColorCount;
                 if (RegGet(HKEY_CURRENT_USER, kRegKey, L"AppIcons", 1)) {
@@ -1161,6 +1164,12 @@ static void Worker() {
         if (gInstalled && active && (tick % 120) == 1 && RegGet(HKEY_CURRENT_USER, kRegKey, L"IconsApplied", 0)) {
             TagDesktopFolders();
             if (gCfg.appIcons) TintLinks(false, gCfg.color, false);  // newly installed apps get tinted icons too
+            // keep the 32-bit partner alive (it can miss its start, e.g. right after a Restore)
+            if (gCfg.allApps) {
+                HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"BDNeon32_NeonBlackAppMutex");
+                if (m) CloseHandle(m);
+                else StartHook32(L"NeonBlackAppMutex");
+            }
         }
         SyncShared();
         if (t.tray && !FullscreenInFront()) {
@@ -2043,9 +2052,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     gSh = OpenShared(true);
     if (gSh) {
         gSh->log = 0;
-        // the block outlives us (hook dlls keep it open): clear a "quit" left by an earlier stop/update,
-        // otherwise a freshly started admin helper would leave again at once
-        if (RegGet(HKEY_CURRENT_USER, kRegKey, L"Installed", 0)) gSh->hookerQuit = 0;
+        // the block outlives us (hook dlls keep it open): clear a "quit" left by an earlier Restore/stop/update,
+        // otherwise freshly started helpers (admin helper, 32-bit helper) would leave again at once
+        gSh->hookerQuit = 0;
     }
     // switch off older hook versions still loaded in explorer from an earlier build
     for (int v = 1; v < kHookVersion; v++) {

@@ -13,6 +13,10 @@
 #include <string>
 #include <vector>
 
+#include "neonshared.h"
+static const wchar_t* kCurrentDll = kHookDllName;
+static const wchar_t* kCurrentDll32 = kHookDll32Name;
+
 static const wchar_t* kTitle = L"BD Neon Setup";
 static const wchar_t* kRegKey = L"Software\\NeonBlack";  // settings key (kept from the first builds)
 static const wchar_t* kOldKey = L"Software\\NeonBlack\\Old";
@@ -264,6 +268,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return 1;
     }
     DeleteFileW((gDir + L"\\NeonBlack.exe").c_str());  // older builds
+    // hook dlls of older versions (ones still loaded in a running app stay until the next restart)
+    {
+        WIN32_FIND_DATAW fd;
+        HANDLE f = FindFirstFileW((gDir + L"\\neonhook*_v*.dll").c_str(), &fd);
+        if (f != INVALID_HANDLE_VALUE) {
+            do {
+                std::wstring n = fd.cFileName;
+                if (n != kCurrentDll && n != kCurrentDll32) DeleteFileW((gDir + L"\\" + n).c_str());
+            } while (FindNextFileW(f, &fd));
+            FindClose(f);
+        }
+    }
     BackupCurrentLook();
     AdminBits();
     Shortcuts();
