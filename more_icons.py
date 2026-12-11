@@ -8,15 +8,18 @@ import os
 
 from PIL import Image, ImageDraw, ImageFilter
 
-from folder_icons import COLORS, DIST, N, SIZES, folder, gloss, vgrad, mask_round
+from folder_icons import (COLORS, DIST, N, SIZES, chamfer_points, folder, gloss, mask_round, set_style,
+                          shape_outline, style, vgrad)
 
 
 def blank_folder(A):
-    """The closed folder without its hexagon emblem (emblem area repainted)."""
+    """The closed folder without its emblem (emblem area repainted), ready for a special-folder glyph."""
     img = folder(A, False)
-    # cover the hexagon with the panel gradient
     m = Image.new("L", (N, N), 0)
-    ImageDraw.Draw(m).ellipse([420, 548, 604, 732], fill=255)
+    if style() == "tech":
+        ImageDraw.Draw(m).rectangle([360, 555, 600, 725], fill=255)  # chevrons (the speed stripes stay)
+    else:
+        ImageDraw.Draw(m).ellipse([420, 548, 604, 732], fill=255)  # hexagon
     img.paste(vgrad(N, N, (30, 30, 36), (10, 10, 12)), (0, 0), m)
     return img
 
@@ -95,7 +98,9 @@ def drive(A, system=False):
     # emblem on the left
     cx, cy, r = 280, 585, 95
     pts = [(cx + r * math.cos(math.radians(60 * i + 30)), cy + r * math.sin(math.radians(60 * i + 30))) for i in range(6)]
-    if system:  # filled hexagon with a lightning bolt = the system drive
+    if style() == "tech":  # chamfered badge instead of a hexagon
+        pts = chamfer_points((cx - 85, cy - 85, cx + 85, cy + 85), 40)
+    if system:  # filled badge with a lightning bolt = the system drive
         d.polygon(pts, fill=A + (255,))
         d.polygon([(cx + 10, cy - 62), (cx - 38, cy + 8), (cx - 2, cy + 8), (cx - 14, cy + 62), (cx + 38, cy - 10),
                    (cx + 2, cy - 10)], fill=(12, 12, 14, 255))
@@ -119,7 +124,10 @@ def file_icon(label, kind, A):
     img = Image.alpha_composite(img, glow.filter(ImageFilter.GaussianBlur(60)))
     # page with folded corner
     page = Image.new("L", (N, N), 0)
-    ImageDraw.Draw(page).rounded_rectangle([200, 90, 824, 934], radius=56, fill=255)
+    if style() == "tech":
+        ImageDraw.Draw(page).polygon(chamfer_points((200, 90, 824, 934), 70), fill=255)
+    else:
+        ImageDraw.Draw(page).rounded_rectangle([200, 90, 824, 934], radius=56, fill=255)
     ImageDraw.Draw(page).polygon([(640, 80), (840, 80), (840, 280)], fill=0)
     img.paste(vgrad(N, N, (44, 44, 52), (14, 14, 17)), (0, 0), page)
     d = ImageDraw.Draw(img)
@@ -156,7 +164,10 @@ def file_icon(label, kind, A):
     img = Image.alpha_composite(img, g)
     # label pill
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle([250, 700, 774, 860], radius=40, fill=A + (255,))
+    if style() == "tech":  # slanted label plate
+        d.polygon([(280, 700), (774, 700), (744, 860), (250, 860)], fill=A + (255,))
+    else:
+        d.rounded_rectangle([250, 700, 774, 860], radius=40, fill=A + (255,))
     try:
         font = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", 120 if len(label) <= 3 else 100)
     except OSError:
@@ -181,7 +192,13 @@ def system_icon(name, A):
     tile = mask_round([130, 130, 894, 894], 170)
     img.paste(vgrad(N, N, (46, 46, 54), (12, 12, 15)), (0, 0), tile)
     rim = Image.new("L", (N, N), 0)
-    ImageDraw.Draw(rim).rounded_rectangle([130, 130, 894, 894], radius=170, outline=255, width=10)
+    shape_outline(ImageDraw.Draw(rim), [130, 130, 894, 894], 170, 255, 10)
+    if style() == "tech":  # circuit traces in the tile corners
+        rd = ImageDraw.Draw(rim)
+        rd.line([(170, 760), (250, 760), (300, 810), (420, 810)], fill=150, width=8)
+        rd.ellipse([408, 798, 432, 822], fill=170)
+        rd.line([(854, 260), (774, 260), (724, 210), (610, 210)], fill=150, width=8)
+        rd.ellipse([598, 198, 622, 222], fill=170)
     img.paste(Image.new("RGBA", (N, N), tuple(int(c * 0.8) for c in A) + (255,)), (0, 0), rim)
     g = Image.new("RGBA", (N, N), (0, 0, 0, 0))
     d = ImageDraw.Draw(g)
@@ -247,6 +264,7 @@ def main():
     if os.environ.get("SYS_ONLY") == "1":
         sprev = Image.new("RGBA", (len(SYSTEM) * 110 + 20, len(COLORS) * 110 + 20), (24, 24, 28, 255))
         for row, (cname, A) in enumerate(COLORS.items()):
+            set_style(cname)
             out = os.path.join(DIST, "themes", cname, "icons")
             os.makedirs(out, exist_ok=True)
             for col, n in enumerate(SYSTEM):
@@ -259,6 +277,7 @@ def main():
     files_only = os.environ.get("FILES_ONLY") == "1"
     fprev = Image.new("RGBA", (len(FILE_TYPES) * 110 + 20, len(COLORS) * 110 + 20), (24, 24, 28, 255))
     for row, (cname, A) in enumerate(COLORS.items()):
+        set_style(cname)
         out = os.path.join(DIST, "themes", cname, "icons")
         os.makedirs(out, exist_ok=True)
         for col, (label, kind) in enumerate(FILE_TYPES.items()):
@@ -272,6 +291,7 @@ def main():
     cols = len(NAMES) + 2
     preview = Image.new("RGBA", (cols * 120 + 20, len(COLORS) * 120 + 20), (24, 24, 28, 255))
     for row, (cname, A) in enumerate(COLORS.items()):
+        set_style(cname)
         out = os.path.join(DIST, "themes", cname, "icons")
         os.makedirs(out, exist_ok=True)
         imgs = [(n, special(n, A)) for n in NAMES] + [("drive", drive(A)), ("drive_system", drive(A, True))]

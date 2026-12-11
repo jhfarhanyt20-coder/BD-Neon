@@ -57,12 +57,14 @@ enum { WM_APP_SHOW = WM_APP + 1, WM_APP_RESTORE, WM_APP_TRAY, WM_APP_DONE, WM_AP
 static const wchar_t* kHelperTask = L"BD Neon Admin Helper";
 enum { ID_TIMER_WIDGET = 1, ID_CITY_EDIT = 50 };
 
-struct ColorDef { const wchar_t* name; BYTE r, g, b; };
+// name = theme folder under themes\ ; label = what Settings shows ; tech = Green Tech style (chamfered swatch)
+struct ColorDef { const wchar_t* name; BYTE r, g, b; const wchar_t* label; bool tech; };
 static const ColorDef kColors[] = {
-    {L"Red", 255, 40, 60}, {L"Blue", 40, 120, 255}, {L"Purple", 160, 70, 255},
-    {L"Green", 30, 225, 110}, {L"Cyan", 0, 215, 230},
+    {L"Red", 255, 40, 60, L"Red", false}, {L"Blue", 40, 120, 255, L"Blue", false},
+    {L"Purple", 160, 70, 255, L"Purple", false}, {L"Green", 30, 225, 110, L"Green", false},
+    {L"Cyan", 0, 215, 230, L"Cyan", false}, {L"GreenTech", 118, 185, 0, L"Green Tech (style)", true},
 };
-static const int kColorCount = 5;
+static const int kColorCount = 6;
 
 static const wchar_t* kToggleLabels[] = {
     L"Center taskbar icons",
@@ -1518,21 +1520,48 @@ static void Render(Graphics& g, float s) {
     LinearGradientBrush line(PointF(28 * s, 0), PointF((kW - 28) * s, 0), A, AccentOf(gEdit.color, 0));
     g.FillRectangle(&line, R(28, 78, kW - 56, 2));
 
-    g.DrawString(L"COLOR", -1, &caps, PointF(28 * s, 90 * s), &gray);
+    g.DrawString(L"COLOR  /  STYLE", -1, &caps, PointF(28 * s, 90 * s), &gray);
+    // chamfered square (Green Tech style) in DIPs
+    auto chamfer = [&](GraphicsPath& p, float x, float y, float w, float c) {
+        PointF pts[] = {PointF((x + c) * s, y * s), PointF((x + w) * s, y * s), PointF((x + w) * s, (y + w - c) * s),
+                        PointF((x + w - c) * s, (y + w) * s), PointF(x * s, (y + w) * s), PointF(x * s, (y + c) * s)};
+        p.AddPolygon(pts, 6);
+    };
     for (int i = 0; i < kColorCount; i++) {
-        float x = 28 + i * 54;
+        bool tech = kColors[i].tech;
+        float x = 28 + i * 54 + (tech ? 22 : 0);  // styles sit apart from the plain colours
         SolidBrush b(AccentOf(i));
-        g.FillEllipse(&b, R(x, 114, 34, 34));
-        if ((DWORD)i == gEdit.color) {
-            Pen ring(Color(255, 255, 255, 255), 2.5f * s);
-            g.DrawEllipse(&ring, R(x - 5, 109, 44, 44));
-        } else if (gHover == 100 + i) {
-            Pen ring(Color(120, 255, 255, 255), 1.5f * s);
-            g.DrawEllipse(&ring, R(x - 4, 110, 42, 42));
+        if (tech) {
+            Pen sep(Color(255, 50, 50, 56), 1.0f * s);
+            g.DrawLine(&sep, PointF((x - 17) * s, 112 * s), PointF((x - 17) * s, 152 * s));
+            GraphicsPath p;
+            chamfer(p, x, 114, 34, 9);
+            g.FillPath(&b, &p);
+            Pen chev(Color(255, 10, 14, 8), 2.6f * s);
+            for (float cx : {x + 11, x + 19}) {
+                PointF v[] = {PointF(cx * s, 123 * s), PointF((cx + 6) * s, 131 * s), PointF(cx * s, 139 * s)};
+                g.DrawLines(&chev, v, 3);
+            }
+            if ((DWORD)i == gEdit.color || gHover == 100 + i) {
+                GraphicsPath o;
+                chamfer(o, x - 5, 109, 44, 12);
+                Pen ring((DWORD)i == gEdit.color ? Color(255, 255, 255, 255) : Color(120, 255, 255, 255),
+                         ((DWORD)i == gEdit.color ? 2.5f : 1.5f) * s);
+                g.DrawPath(&ring, &o);
+            }
+        } else {
+            g.FillEllipse(&b, R(x, 114, 34, 34));
+            if ((DWORD)i == gEdit.color) {
+                Pen ring(Color(255, 255, 255, 255), 2.5f * s);
+                g.DrawEllipse(&ring, R(x - 5, 109, 44, 44));
+            } else if (gHover == 100 + i) {
+                Pen ring(Color(120, 255, 255, 255), 1.5f * s);
+                g.DrawEllipse(&ring, R(x - 4, 110, 42, 42));
+            }
         }
         gHits.push_back({R(x - 6, 108, 46, 46), 100 + i});
     }
-    std::wstring cn = std::wstring(L"Current: ") + kColors[gEdit.color].name;
+    std::wstring cn = std::wstring(L"Current: ") + kColors[gEdit.color].label;
     g.DrawString(cn.c_str(), -1, &small, PointF(27 * s, 156 * s), &white);
 
     for (int i = 0; i < kToggleCount; i++) {

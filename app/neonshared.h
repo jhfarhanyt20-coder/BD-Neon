@@ -4,10 +4,10 @@
 
 // Bump all three together. One shared block per dll version, so an older copy
 // still loaded in explorer can be switched off on its own.
-static const LONG kHookVersion = 21;
-static const wchar_t* kSharedName = L"Local\\NeonBlackHookShared_v21";
-static const wchar_t* kHookDllName = L"neonhook_v21.dll";
-static const wchar_t* kHookDll32Name = L"neonhook32_v21.dll";  // same source, built for 32-bit apps
+static const LONG kHookVersion = 22;
+static const wchar_t* kSharedName = L"Local\\NeonBlackHookShared_v22";
+static const wchar_t* kHookDllName = L"neonhook_v22.dll";
+static const wchar_t* kHookDll32Name = L"neonhook32_v22.dll";  // same source, built for 32-bit apps
 // Everyone (medium, high and low integrity) may open the shared block.
 static const wchar_t* kSharedSddl = L"D:(A;;GA;;;WD)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;LW)";
 static const wchar_t* kSharedPrefix = L"Local\\NeonBlackHookShared_v";  // older versions: _v2, _v3, ...

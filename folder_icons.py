@@ -8,15 +8,57 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DIST = os.path.join(HERE, "dist")
+# theme name -> accent colour. The order is the colour index the app and the hook use (0..5).
 COLORS = {
     "Red": (255, 40, 60),
     "Blue": (40, 120, 255),
     "Purple": (160, 70, 255),
     "Green": (30, 225, 110),
     "Cyan": (0, 215, 230),
+    "GreenTech": (118, 185, 0),
 }
+# design family per theme: "neon" = rounded glossy + hexagon, "tech" = chamfered corners + chevrons + circuit lines
+STYLES = {"GreenTech": "tech"}
 N = 1024  # master canvas
 SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+
+_style = "neon"
+
+
+def set_style(theme_name):
+    global _style
+    _style = STYLES.get(theme_name, "neon")
+
+
+def style():
+    return _style
+
+
+def chamfer_points(box, cut):
+    """Rectangle with the top-left and bottom-right corners cut at 45 degrees (tech look)."""
+    x0, y0, x1, y1 = box
+    c = min(cut, (x1 - x0) / 2, (y1 - y0) / 2)
+    s = c * 0.35  # small bevel on the other two corners
+    return [(x0 + c, y0), (x1 - s, y0), (x1, y0 + s), (x1, y1 - c), (x1 - c, y1), (x0 + s, y1), (x0, y1 - s), (x0, y0 + c)]
+
+
+def shape_mask(box, r):
+    """Panel / tile mask in the current style: rounded (neon) or chamfered (tech)."""
+    m = Image.new("L", (N, N), 0)
+    d = ImageDraw.Draw(m)
+    if _style == "tech":
+        d.polygon(chamfer_points(box, r * 1.1), fill=255)
+    else:
+        d.rounded_rectangle(box, radius=r, fill=255)
+    return m
+
+
+def shape_outline(d, box, r, fill, width):
+    if _style == "tech":
+        pts = chamfer_points(box, r * 1.1)
+        d.line(pts + [pts[0]], fill=fill, width=width, joint="curve")
+    else:
+        d.rounded_rectangle(box, radius=r, outline=fill, width=width)
 
 
 def vgrad(w, h, top, bottom):
@@ -28,9 +70,7 @@ def vgrad(w, h, top, bottom):
 
 
 def mask_round(box, r):
-    m = Image.new("L", (N, N), 0)
-    ImageDraw.Draw(m).rounded_rectangle(box, radius=r, fill=255)
-    return m
+    return shape_mask(box, r)  # follows the current style
 
 
 def folder(accent, open_=False):
@@ -46,8 +86,11 @@ def folder(accent, open_=False):
     # back panel with tab
     back = mask_round([96, 210, 928, 860], 70)
     tab = Image.new("L", (N, N), 0)
-    ImageDraw.Draw(tab).rounded_rectangle([96, 150, 470, 320], radius=55, fill=255)
-    ImageDraw.Draw(tab).polygon([(400, 150), (470, 150), (560, 260), (470, 260)], fill=255)
+    if _style == "tech":
+        ImageDraw.Draw(tab).polygon([(96, 196), (142, 150), (470, 150), (570, 250), (570, 320), (96, 320)], fill=255)
+    else:
+        ImageDraw.Draw(tab).rounded_rectangle([96, 150, 470, 320], radius=55, fill=255)
+        ImageDraw.Draw(tab).polygon([(400, 150), (470, 150), (560, 260), (470, 260)], fill=255)
     back = ImageChops.lighter(back, tab)
     img.paste(vgrad(N, N, (70, 70, 80), (30, 30, 36)), (0, 0), back)
     tab_edge = Image.new("L", (N, N), 0)
@@ -91,19 +134,38 @@ def folder(accent, open_=False):
     img.paste(Image.new("RGBA", (N, N), A + (255,)), (0, 0), eglow.point(lambda v: int(v * 0.9)))
     img.paste(Image.new("RGBA", (N, N), A + (255,)), (0, 0), edge)
 
-    # small hexagon emblem
     import math
-    cx, cy, r = 512, 640 if not open_ else 660, 70
-    pts = [(cx + r * math.cos(math.radians(60 * i + 30)), cy + r * math.sin(math.radians(60 * i + 30))) for i in range(6)]
-    hexm = Image.new("L", (N, N), 0)
-    ImageDraw.Draw(hexm).polygon(pts, outline=255, width=16)
-    img.paste(Image.new("RGBA", (N, N), A + (255,)), (0, 0), hexm)
+    cy = 640 if not open_ else 660
+    em = Image.new("L", (N, N), 0)
+    ed = ImageDraw.Draw(em)
+    if _style == "tech":
+        # double chevron + two speed stripes along the front panel
+        for k, x in enumerate((448, 520)):
+            ed.line([(x - 40, cy - 60), (x + 10, cy), (x - 40, cy + 60)], fill=255 if k else 170, width=22, joint="curve")
+        ed.polygon([(150, cy + 150), (560, cy + 150), (540, cy + 170), (150, cy + 170)], fill=200)
+        ed.polygon([(150, cy + 190), (420, cy + 190), (400, cy + 206), (150, cy + 206)], fill=120)
+    else:
+        # small hexagon emblem
+        cx, r = 512, 70
+        pts = [(cx + r * math.cos(math.radians(60 * i + 30)), cy + r * math.sin(math.radians(60 * i + 30))) for i in range(6)]
+        ed.polygon(pts, outline=255, width=16)
+    em = ImageChops.multiply(em, fm)
+    img.paste(Image.new("RGBA", (N, N), A + (255,)), (0, 0), em.filter(ImageFilter.GaussianBlur(10)).point(lambda v: v // 2))
+    img.paste(Image.new("RGBA", (N, N), A + (255,)), (0, 0), em)
     return img
 
 
 def gloss(img):
     """Glass sheen: a soft diagonal white highlight over the upper-left, clipped to the icon."""
     alpha = img.getchannel("A").point(lambda v: 255 if v > 200 else 0)
+    if _style == "tech":  # one hard-edged diagonal glint instead of a soft glass band
+        sheen = Image.new("L", (N, N), 0)
+        ImageDraw.Draw(sheen).polygon([(0, 300), (300, 0), (360, 0), (0, 360)], fill=46)
+        ImageDraw.Draw(sheen).polygon([(0, 420), (420, 0), (440, 0), (0, 440)], fill=30)
+        sheen = ImageChops.multiply(sheen, alpha)
+        out = img.copy()
+        out.paste(Image.new("RGBA", (N, N), (255, 255, 255, 255)), (0, 0), sheen)
+        return out
     sheen = Image.new("L", (N, N), 0)
     d = ImageDraw.Draw(sheen)
     for i in range(0, 420, 4):  # diagonal band fading out
@@ -132,6 +194,7 @@ def main():
     pd = ImageDraw.Draw(preview)
     pd.rectangle([0, 150, preview.width, 300], fill=(235, 235, 235, 255))
     for i, (name, A) in enumerate(COLORS.items()):
+        set_style(name)
         folder_dir = os.path.join(DIST, "themes", name)
         os.makedirs(folder_dir, exist_ok=True)
         for j, op in enumerate((False, True)):

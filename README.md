@@ -1,7 +1,7 @@
 # BD Neon
 
 A black, glossy **gaming theme for Windows 10** — written in C++ (Win32 + GDI+), no third-party
-theme engine, no patched system files. Five accent colours: **Red, Blue, Purple, Green, Cyan**.
+theme engine, no patched system files. Five accent colours: **Red, Blue, Purple, Green, Cyan**, plus the **Green Tech** style (lime green, chamfered tech icons, circuit wallpaper, angular cursors). The busy cursor counts the seconds (1, 2, 3 ... 60) inside its spinning ring.
 
 > বাংলা: Windows 10-এর জন্য কালো, গ্লসি গেমিং থিম। ডাবল ক্লিক করলেই সব বসে যায়, আর
 > এক ক্লিকে আগের থিমে ফেরত যাওয়া যায়। কোনো system file বদলায় না।

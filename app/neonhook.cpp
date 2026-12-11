@@ -752,7 +752,7 @@ static HRSRC Redirect(HMODULE m, LPCWSTR type, LPCWSTR name, bool* done) {
         WORD id = (WORD)(ULONG_PTR)name;
         if ((id == 5 || id == 6) && IsImageres(m)) {
             LONG ci = gSh->colorIndex;
-            if (ci < 0 || ci > 4) ci = 0;
+            if (ci < 0 || ci > 5) ci = 0;  // 0..4 colours, 5 = Green Tech
             HRSRC r = oFind(gSelf, MAKEINTRESOURCEW((id == 5 ? 9100 : 9200) + ci), type);
             if (r) { tIconFromUs = 1; *done = true; return r; }
         }

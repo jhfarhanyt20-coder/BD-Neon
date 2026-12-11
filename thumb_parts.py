@@ -7,7 +7,7 @@ import os
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-from folder_icons import COLORS, N, gloss, mask_round, vgrad
+from folder_icons import COLORS, N, gloss, mask_round, set_style, style, vgrad
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "app", "thumb")
@@ -22,8 +22,11 @@ def back(A):
     img = Image.alpha_composite(img, glow.filter(ImageFilter.GaussianBlur(70)))
     body = mask_round([96, 210, 928, 860], 70)
     tab = Image.new("L", (N, N), 0)
-    ImageDraw.Draw(tab).rounded_rectangle([96, 150, 470, 320], radius=55, fill=255)
-    ImageDraw.Draw(tab).polygon([(400, 150), (470, 150), (560, 260), (470, 260)], fill=255)
+    if style() == "tech":
+        ImageDraw.Draw(tab).polygon([(96, 196), (142, 150), (470, 150), (570, 250), (570, 320), (96, 320)], fill=255)
+    else:
+        ImageDraw.Draw(tab).rounded_rectangle([96, 150, 470, 320], radius=55, fill=255)
+        ImageDraw.Draw(tab).polygon([(400, 150), (470, 150), (560, 260), (470, 260)], fill=255)
     body = ImageChops.lighter(body, tab)
     img.paste(vgrad(N, N, (70, 70, 80), (30, 30, 36)), (0, 0), body)
     edge = Image.new("L", (N, N), 0)
@@ -41,9 +44,16 @@ def front(A):
     img.paste(Image.new("RGBA", (N, N), A + (255,)), (0, 0), edge.filter(ImageFilter.GaussianBlur(22)))
     img.paste(Image.new("RGBA", (N, N), A + (255,)), (0, 0), edge)
     cx, cy, r = 512, 715, 60
-    pts = [(cx + r * math.cos(math.radians(60 * i + 30)), cy + r * math.sin(math.radians(60 * i + 30))) for i in range(6)]
     hexm = Image.new("L", (N, N), 0)
-    ImageDraw.Draw(hexm).polygon(pts, outline=255, width=14)
+    hd = ImageDraw.Draw(hexm)
+    if style() == "tech":  # double chevron + speed stripe
+        for k, x in enumerate((470, 535)):
+            hd.line([(x - 34, cy - 50), (x + 8, cy), (x - 34, cy + 50)], fill=255 if k else 170, width=18, joint="curve")
+        hd.polygon([(150, cy + 90), (480, cy + 90), (464, cy + 106), (150, cy + 106)], fill=190)
+    else:
+        pts = [(cx + r * math.cos(math.radians(60 * i + 30)), cy + r * math.sin(math.radians(60 * i + 30))) for i in range(6)]
+        hd.polygon(pts, outline=255, width=14)
+    hexm = ImageChops.multiply(hexm, fm)
     img.paste(Image.new("RGBA", (N, N), A + (255,)), (0, 0), hexm)
     return gloss(img)
 
@@ -59,6 +69,7 @@ def main():
     photo = Image.new("RGBA", (N, N), (0, 0, 0, 0))  # stand-in for a file preview
     ImageDraw.Draw(photo).rounded_rectangle([200, 300, 824, 760], radius=20, fill=(90, 150, 210, 255))
     for i, (name, A) in enumerate(COLORS.items()):
+        set_style(name)
         b, f = back(A), front(A)
         save_ico(b, os.path.join(OUT, f"back_{i}.ico"))
         save_ico(f, os.path.join(OUT, f"front_{i}.ico"))

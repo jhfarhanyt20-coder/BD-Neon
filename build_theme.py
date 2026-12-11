@@ -17,13 +17,15 @@ DIST = os.path.join(HERE, "dist")
 INSTALL = os.path.join(os.environ["LOCALAPPDATA"], "Microsoft", "Windows", "Themes", "NeonBlack")
 LIVELY_TEMPLATE = os.path.join(HERE, "assets", "lively", "index.html")
 
-COLORS = {
+COLORS = {  # order = colour index used by the app and the hook
     "Red": (255, 40, 60),
     "Blue": (40, 120, 255),
     "Purple": (160, 70, 255),
     "Green": (30, 225, 110),
     "Cyan": (0, 215, 230),
+    "GreenTech": (118, 185, 0),
 }
+STYLES = {"GreenTech": "tech"}  # design family; everything else is "neon"
 BLACK = (8, 8, 10)
 WHITE = (240, 240, 245)
 SS = 4  # supersampling for smooth edges
@@ -66,6 +68,82 @@ def wallpaper(path, accent, w=1920, h=1080):
         d.line([(cx, cy), (cx + sx * L, cy)], fill=(70, 70, 75), width=2)
         d.line([(cx, cy), (cx, cy + sy * L)], fill=(70, 70, 75), width=2)
     d.rectangle([w - m - 10, m + 86, w - m - 4, m + 92], fill=accent)
+    img.save(path)
+
+
+def wallpaper_tech(path, accent, w=1920, h=1080):
+    """Green Tech: dark green-black, circuit traces, glowing angular chevrons, stepped light line."""
+    import random
+    rnd = random.Random(7)
+    A = accent
+    dimA = tuple(int(c * 0.20) for c in A)
+    midA = tuple(int(c * 0.45) for c in A)
+    img = Image.new("RGB", (w, h), (0, 0, 0))
+    bg = Image.new("RGB", (1, h))
+    for y in range(h):  # vertical gradient with a slight green tint
+        t = y / h
+        bg.putpixel((0, y), (int(4 + 4 * (1 - t)), int(8 + 6 * (1 - t)), int(4 + 3 * (1 - t))))
+    img.paste(bg.resize((w, h)))
+    d = ImageDraw.Draw(img)
+
+    # circuit traces: orthogonal runs with 45-degree bends and pads, denser toward the right
+    for _ in range(170):
+        x = rnd.randint(0, w)
+        y = rnd.randint(0, h)
+        if rnd.random() > 0.35 + 0.6 * (x / w):
+            continue
+        pts = [(x, y)]
+        for _ in range(rnd.randint(2, 4)):
+            lx, ly = pts[-1]
+            seg = rnd.randint(40, 180)
+            kind = rnd.choice(("h", "v", "d"))
+            if kind == "h":
+                pts.append((lx + rnd.choice((-1, 1)) * seg, ly))
+            elif kind == "v":
+                pts.append((lx, ly + rnd.choice((-1, 1)) * seg))
+            else:
+                s = rnd.choice((-1, 1))
+                pts.append((lx + seg * 0.6, ly + s * seg * 0.6))
+        col = midA if rnd.random() < 0.18 else dimA
+        d.line(pts, fill=col, width=2)
+        for px, py in (pts[0], pts[-1]):
+            d.ellipse([px - 4, py - 4, px + 4, py + 4], outline=col, width=2)
+
+    # glowing angular chevrons on the right
+    glow = Image.new("RGB", (w, h), (0, 0, 0))
+    g = ImageDraw.Draw(glow)
+    shapes = []
+    for k, (x0, wd) in enumerate(((1180, 120), (1360, 90), (1510, 60))):
+        cy = int(h * 0.48)
+        hh = int(h * (0.34 - k * 0.05))
+        shapes.append([(x0, cy - hh), (x0 + wd, cy - hh), (x0 + wd + hh * 0.55, cy), (x0 + wd, cy + hh),
+                       (x0, cy + hh), (x0 + hh * 0.55, cy)])
+    for s in shapes:
+        g.polygon(s, fill=A)
+    glow = glow.filter(ImageFilter.GaussianBlur(46)).point(lambda v: int(v * 0.55))
+    img = ImageChops.add(img, glow)
+    d = ImageDraw.Draw(img)
+    for k, s in enumerate(shapes):  # dark faces with bright accent edges
+        d.polygon(s, fill=(6 + 2 * k, 12 + 4 * k, 6))
+        d.line(s + [s[0]], fill=A if k == 0 else midA, width=3 if k == 0 else 2)
+
+    # stepped light line from bottom-left toward the chevrons
+    step = [(0, int(h * 0.86)), (int(w * 0.30), int(h * 0.86)), (int(w * 0.38), int(h * 0.74)),
+            (int(w * 0.55), int(h * 0.74)), (int(w * 0.60), int(h * 0.66))]
+    sg = Image.new("RGB", (w, h), (0, 0, 0))
+    ImageDraw.Draw(sg).line(step, fill=A, width=10)
+    img = ImageChops.add(img, sg.filter(ImageFilter.GaussianBlur(18)).point(lambda v: int(v * 1.6)))
+    d = ImageDraw.Draw(img)
+    d.line(step, fill=A, width=3)
+    d.ellipse([step[-1][0] - 7, step[-1][1] - 7, step[-1][0] + 7, step[-1][1] + 7], fill=A)
+
+    # chamfered HUD corners
+    m, L, c = 34, 90, 16
+    grey = (60, 72, 60)
+    for (cx, cy, sx, sy) in [(m, m, 1, 1), (w - m, m, -1, 1), (m, h - m, 1, -1), (w - m, h - m, -1, -1)]:
+        d.line([(cx + sx * L, cy), (cx + sx * c, cy), (cx, cy + sy * c), (cx, cy + sy * L)], fill=grey, width=2)
+    for i in range(5):  # small status ticks, top right
+        d.rectangle([w - m - 14 - i * 14, m + 26, w - m - 6 - i * 14, m + 30], fill=A if i < 3 else dimA)
     img.save(path)
 
 
@@ -132,17 +210,67 @@ def P(pts, k):
 
 ARROW = [(2, 1), (2, 24), (8, 18.5), (12, 28), (16, 26.3), (12, 17), (20, 17)]
 ARROW_IN = [(3.6, 4.9), (3.6, 20.2), (8.4, 15.6), (12.8, 25.4), (14.1, 24.8), (9.9, 15.3), (16.3, 15.3)]
+# Green Tech: sharper arrow with a cut tail
+ARROW_T = [(2, 1), (2, 22), (7, 18), (11, 28), (16, 26), (12, 17), (19, 16)]
+ARROW_T_IN = [(3.6, 4.9), (3.6, 18.6), (7.8, 15.4), (11.9, 25.6), (13.9, 24.9), (9.8, 15.4), (15.0, 14.9)]
+
+# Busy cursor: a spinning ring with the seconds counted inside (1, 2, 3 ... BUSY_SECONDS, then it starts again).
+# 4 frames per second, each frame 15 jiffies (1/60 s) = 0.25 s, the ring turns once per second.
+BUSY_FPS = 4
+BUSY_RATE = 60 // BUSY_FPS
+BUSY_SECONDS = 60
 
 
-def shapes(A):
+def busy_frames(A, tech=False):
+    from PIL import ImageFont
+    try:
+        fonts = {n: ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", n * SS) for n in (13, 11)}
+    except OSError:
+        fonts = None
+    frames = []
+    for sec in range(1, BUSY_SECONDS + 1):
+        label = str(sec)
+        for q in range(BUSY_FPS):
+            big = 32 * SS
+            im = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            k = SS
+            c, r, w = 16, 14, 3
+            box = [(c - r) * k, (c - r) * k, (c + r) * k, (c + r) * k]
+            # dark disc so the number is readable on any background
+            d.ellipse([(c - r - 1) * k, (c - r - 1) * k, (c + r + 1) * k, (c + r + 1) * k], fill=(8, 8, 10, 235))
+            start = q * 360 / BUSY_FPS - 90
+            if tech:  # octagon track with a lit segment
+                pts = [(c + r * math.cos(math.radians(22.5 + 45 * i)), c + r * math.sin(math.radians(22.5 + 45 * i)))
+                       for i in range(8)]
+                d.line(P(pts + [pts[0]], k), fill=(50, 58, 50, 255), width=int(w * k))
+                lit = int(((start + 90) % 360) / 45)
+                for j in range(3):
+                    a0, a1 = pts[(lit + j) % 8], pts[(lit + j + 1) % 8]
+                    d.line(P([a0, a1], k), fill=A if j else tuple(int(v * 0.6) for v in A), width=int(w * k))
+            else:
+                d.ellipse(box, outline=(60, 60, 65, 255), width=int(w * k))
+                d.arc(box, start, start + 110, fill=A, width=int(w * k))
+            font = fonts[13 if len(label) == 1 else 11] if fonts else None
+            if font:
+                tb = d.textbbox((0, 0), label, font=font)
+                d.text((c * k - (tb[2] - tb[0]) / 2 - tb[0], c * k - (tb[3] - tb[1]) / 2 - tb[1]), label,
+                       font=font, fill=WHITE)
+            frames.append([im.resize((32, 32), Image.LANCZOS)])
+    return frames
+
+
+def shapes(A, tech=False):
     """Return {name: (draw_fn, hotspot)} for accent colour A."""
     def arrow(d, k, fill=BLACK):
-        d.polygon(P(ARROW, k), fill=A)
-        d.polygon(P(ARROW_IN, k), fill=fill)
+        d.polygon(P(ARROW_T if tech else ARROW, k), fill=A)
+        d.polygon(P(ARROW_T_IN if tech else ARROW_IN, k), fill=fill)
+        if tech and fill == BLACK:  # speed stripe
+            d.polygon(P([(5, 9), (7, 9), (7, 17), (5, 19)], k), fill=A)
 
     def link(d, k):
         arrow(d, k, fill=A)
-        d.polygon(P(ARROW, k), outline=WHITE, width=max(1, int(k)))
+        d.polygon(P(ARROW_T if tech else ARROW, k), outline=WHITE, width=max(1, int(k)))
 
     def help_(d, k):
         arrow(d, k)
@@ -212,18 +340,18 @@ def shapes(A):
     }, arrow, ring
 
 
-def cursors(folder, A):
+def cursors(folder, A, tech=False):
     os.makedirs(folder, exist_ok=True)
-    table, arrow, ring = shapes(A)
+    table, arrow, ring = shapes(A, tech)
     for name, (fn, hs) in table.items():
         with open(os.path.join(folder, name + ".cur"), "wb") as f:
             f.write(cur_bytes(render(fn), hs))
     FR = 12
-    busy = [render(lambda d, k, i=i: ring(d, k, 16, 16, 11, 3.2, i * 360 / FR)) for i in range(FR)]
+    busy = busy_frames(A, tech)
     working = [render(lambda d, k, i=i: (arrow(d, k), ring(d, k, 24, 24, 6, 2.2, i * 360 / FR)))
                for i in range(FR)]
     with open(os.path.join(folder, "busy.ani"), "wb") as f:
-        f.write(ani_bytes(busy, (16, 16), 4))
+        f.write(ani_bytes(busy, (16, 16), BUSY_RATE))
     with open(os.path.join(folder, "working.ani"), "wb") as f:
         f.write(ani_bytes(working, (2, 1), 4))
     return table
@@ -320,8 +448,8 @@ def main():
         folder = os.path.join(DIST, "themes", name)
         os.makedirs(folder, exist_ok=True)
         wp = os.path.join(folder, "wallpaper.png")
-        wallpaper(wp, A)
-        table = cursors(os.path.join(folder, "cursors"), A)
+        (wallpaper_tech if STYLES.get(name) == "tech" else wallpaper)(wp, A)
+        table = cursors(os.path.join(folder, "cursors"), A, STYLES.get(name) == "tech")
         theme_file(os.path.join(folder, f"NeonBlack-{name}.theme"), name, A)
         lively(os.path.join(folder, "Lively.zip"), wp, A)
         # preview strip
