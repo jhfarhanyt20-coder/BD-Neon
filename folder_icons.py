@@ -189,6 +189,25 @@ def save_ico(img, path):
     imgs[-1].save(path, format="ICO", sizes=[(s, s) for s in SIZES], append_images=imgs[:-1])
 
 
+START_FOLDER_MAX = 8000  # the Start menu folder image is swapped in place inside a system file: it must stay small
+
+
+def save_start_folder(img, path):
+    """Small PNG for the Start menu's folder image (shown at about 20 px)."""
+    import io
+    for size, colors in ((96, 0), (96, 128), (80, 96), (64, 64), (48, 48)):
+        im = img.resize((size, size), Image.LANCZOS)
+        if colors:
+            im = im.quantize(colors=colors, method=Image.FASTOCTREE)
+        buf = io.BytesIO()
+        im.save(buf, format="PNG", optimize=True)
+        if buf.tell() <= START_FOLDER_MAX:
+            with open(path, "wb") as fh:
+                fh.write(buf.getvalue())
+            return
+    raise RuntimeError("start folder image too large")
+
+
 def main():
     preview = Image.new("RGBA", (len(COLORS) * 2 * 150 + 20, 300), (32, 32, 36, 255))
     pd = ImageDraw.Draw(preview)
@@ -200,6 +219,8 @@ def main():
         for j, op in enumerate((False, True)):
             f = folder(A, op)
             save_ico(f, os.path.join(folder_dir, "folder_open.ico" if op else "folder.ico"))
+            if not op:
+                save_start_folder(gloss(f), os.path.join(folder_dir, "startfolder.png"))
             t = f.resize((128, 128), Image.LANCZOS)
             x = 10 + (i * 2 + j) * 150
             preview.alpha_composite(t, (x + 11, 11))

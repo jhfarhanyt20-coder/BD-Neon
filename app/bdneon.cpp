@@ -26,6 +26,7 @@
 #include <uiautomation.h>
 #include <gdiplus.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -835,7 +836,9 @@ static void RestartStartMenu() {
     PROCESSENTRY32W pe{sizeof(pe)};
     if (snap == INVALID_HANDLE_VALUE) return;
     for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
-        if (_wcsicmp(pe.szExeFile, L"StartMenuExperienceHost.exe") != 0) continue;
+        // Start menu, and Action Center / notification area (ShellExperienceHost): both restart on their own
+        if (_wcsicmp(pe.szExeFile, L"StartMenuExperienceHost.exe") != 0 &&
+            _wcsicmp(pe.szExeFile, L"ShellExperienceHost.exe") != 0) continue;
         HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID);
         if (h) { TerminateProcess(h, 0); CloseHandle(h); }
     }
@@ -1025,6 +1028,174 @@ static void StartHook32(const wchar_t* watchMutex) {
 
 // Admin helper (--hooker): started elevated by a logon task, so admin apps like Task Manager get the hook too.
 // It also writes the admin-only browser colour policies the main app asks for.
+// ------------------------------------------------------------------ Start menu folder image (admin helper only)
+// The Start menu's All apps list draws every folder with one built-in yellow image (resource StartUI/Assets/Folder)
+// that lives inside Windows.UI.ShellCommon.pri. Desktop.ini and icon settings never reach it. We swap that one PNG
+// in place for the theme's folder (same byte length, padded with a private PNG chunk "bdNe"), keep the original file
+// in Backup\, and Restore writes the original back. Windows Update may replace the file: then it is simply done again.
+static const char kStartMark[4] = {'b', 'd', 'N', 'e'};
+
+static std::wstring StartPriPath() {
+    wchar_t w[MAX_PATH];
+    GetWindowsDirectoryW(w, MAX_PATH);
+    return std::wstring(w) + L"\\SystemResources\\Windows.UI.ShellCommon\\Windows.UI.ShellCommon.pri";
+}
+static std::wstring StartPriBackup() { return gDir + L"\\Backup\\Windows.UI.ShellCommon.pri.orig"; }
+
+static bool ReadAll(const std::wstring& p, std::vector<BYTE>& out) {
+    HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz;
+    bool ok = GetFileSizeEx(h, &sz) && sz.QuadPart > 0 && sz.QuadPart < (64 << 20);
+    if (ok) {
+        out.resize((size_t)sz.QuadPart);
+        DWORD got = 0;
+        ok = ReadFile(h, out.data(), (DWORD)out.size(), &got, nullptr) && got == out.size();
+    }
+    CloseHandle(h);
+    return ok;
+}
+static bool WriteAll(const std::wstring& p, const std::vector<BYTE>& data) {
+    HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD put = 0;
+    bool ok = WriteFile(h, data.data(), (DWORD)data.size(), &put, nullptr) && put == data.size();
+    CloseHandle(h);
+    return ok;
+}
+static void RunWait(std::wstring cmd) {
+    STARTUPINFOW si = {sizeof(si)};
+    PROCESS_INFORMATION pi;
+    if (CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 30000);
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+    }
+}
+static DWORD Crc32(const BYTE* p, size_t n) {
+    DWORD c = 0xFFFFFFFF;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320 & (0 - (c & 1)));
+    }
+    return ~c;
+}
+static bool HasMark(const std::vector<BYTE>& f) {
+    return std::search(f.begin(), f.end(), kStartMark, kStartMark + 4) != f.end();
+}
+
+// Finds the yellow folder PNG: 256x256, shape wider than tall, mostly yellow. Returns its offset and length.
+static bool FindStartFolderPng(const std::vector<BYTE>& f, size_t& off, size_t& len) {
+    static const BYTE sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    static const BYTE iend[8] = {'I', 'E', 'N', 'D', 0xAE, 0x42, 0x60, 0x82};
+    for (auto it = f.begin(); (it = std::search(it, f.end(), sig, sig + 8)) != f.end(); ++it) {
+        auto e = std::search(it, f.end(), iend, iend + 8);
+        if (e == f.end()) break;
+        size_t o = it - f.begin(), n = (e - it) + 8;
+        if (n < 33 || f[o + 16] || f[o + 17] || f[o + 18] != 1 || f[o + 19] != 0 || f[o + 20] || f[o + 21] ||
+            f[o + 22] != 1 || f[o + 23] != 0) continue;  // IHDR 256 x 256
+        IStream* st = SHCreateMemStream(f.data() + o, (UINT)n);
+        if (!st) continue;
+        Bitmap* bmp = Bitmap::FromStream(st);
+        bool hit = false;
+        if (bmp && bmp->GetLastStatus() == Ok) {
+            int x0 = 256, y0 = 256, x1 = 0, y1 = 0;
+            double r = 0, g = 0, b = 0, cnt = 0;
+            for (int y = 0; y < 256; y += 2)
+                for (int x = 0; x < 256; x += 2) {
+                    Color c;
+                    bmp->GetPixel(x, y, &c);
+                    if (c.GetA() < 128) continue;
+                    x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
+                    r += c.GetR(), g += c.GetG(), b += c.GetB(), cnt++;
+                }
+            if (cnt > 100) {
+                r /= cnt, g /= cnt, b /= cnt;
+                hit = (x1 - x0) > (y1 - y0) * 1.1 && r > 190 && g > 140 && b < 130;
+            }
+        }
+        delete bmp;
+        st->Release();
+        if (hit) { off = o; len = n; return true; }
+    }
+    return false;
+}
+
+// Puts bytes into the protected file: take ownership, write (in place, or by replacing the file), give it back.
+static bool PutStartPri(const std::vector<BYTE>& data) {
+    std::wstring p = StartPriPath();
+    RunWait(L"takeown.exe /f \"" + p + L"\" /a");
+    RunWait(L"icacls.exe \"" + p + L"\" /grant *S-1-5-32-544:F");
+    bool ok = false;
+    for (int attempt = 0; attempt < 2 && !ok; attempt++) {
+        HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                               OPEN_EXISTING, 0, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD put = 0;
+            ok = WriteFile(h, data.data(), (DWORD)data.size(), &put, nullptr) && put == data.size();
+            SetEndOfFile(h);
+            CloseHandle(h);
+        }
+        if (!ok && attempt == 0) { RestartStartMenu(); Sleep(300); }  // free the file and try once more
+    }
+    if (!ok) {  // still in use: move it aside and put a new file in its place
+        std::wstring old = p + L".bdold";
+        DeleteFileW(old.c_str());
+        if (MoveFileExW(p.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            ok = WriteAll(p, data);
+            if (ok) MoveFileExW(old.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+            else MoveFileExW(old.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING);
+        }
+    }
+    RunWait(L"icacls.exe \"" + p + L"\" /setowner \"NT SERVICE\\TrustedInstaller\"");
+    RunWait(L"icacls.exe \"" + p + L"\" /grant:r *S-1-5-32-544:RX");
+    return ok;
+}
+
+// Makes the Start menu folder the theme's folder. Cheap when it is already done.
+static void EnsureStartFolder(DWORD color, bool verify) {
+    if (!verify && RegGet(HKEY_CURRENT_USER, kRegKey, L"StartFolderColor", 99) == color) return;
+    std::vector<BYTE> cur, orig, png;
+    if (!ReadAll(StartPriPath(), cur)) return;
+    if (!HasMark(cur)) {  // a Windows original (first time, or Windows Update replaced it): keep it as the backup
+        CreateDirectoryW((gDir + L"\\Backup").c_str(), nullptr);
+        if (!WriteAll(StartPriBackup(), cur)) return;
+        orig = cur;
+    } else if (!ReadAll(StartPriBackup(), orig) || orig.size() != cur.size()) {
+        return;  // ours, but no matching backup: leave it alone
+    }
+    size_t off = 0, len = 0;
+    if (!FindStartFolderPng(orig, off, len)) return;
+    if (!ReadAll(ThemeDir(color) + L"\\icons\\startfolder.png", png) || png.size() + 12 > len || png.size() < 20) return;
+    // our PNG + padding chunk "bdNe" right before IEND, so the image keeps exactly the old length
+    std::vector<BYTE> blob(png.begin(), png.end() - 12);
+    DWORD pad = (DWORD)(len - png.size() - 12);
+    BYTE hdr[8] = {(BYTE)(pad >> 24), (BYTE)(pad >> 16), (BYTE)(pad >> 8), (BYTE)pad, 'b', 'd', 'N', 'e'};
+    blob.insert(blob.end(), hdr, hdr + 8);
+    blob.insert(blob.end(), pad, 0);
+    DWORD crc = Crc32(blob.data() + blob.size() - pad - 4, pad + 4);
+    BYTE c4[4] = {(BYTE)(crc >> 24), (BYTE)(crc >> 16), (BYTE)(crc >> 8), (BYTE)crc};
+    blob.insert(blob.end(), c4, c4 + 4);
+    blob.insert(blob.end(), png.end() - 12, png.end());
+    std::vector<BYTE> want = orig;
+    std::copy(blob.begin(), blob.end(), want.begin() + off);
+    if (want == cur) { RegPut(HKEY_CURRENT_USER, kRegKey, L"StartFolderColor", color); return; }
+    if (PutStartPri(want)) {
+        RegPut(HKEY_CURRENT_USER, kRegKey, L"StartFolderColor", color);
+        RestartStartMenu();
+    }
+}
+
+// Restore: the original file back
+static void RestoreStartFolder() {
+    std::vector<BYTE> cur, orig;
+    if (ReadAll(StartPriPath(), cur) && HasMark(cur) && ReadAll(StartPriBackup(), orig) && orig.size() == cur.size() &&
+        !HasMark(orig) && PutStartPri(orig))
+        RestartStartMenu();
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, kRegKey, L"StartFolderColor");
+}
+
 static int RunHooker() {
     Shared* sh = OpenShared(false);
     if (!sh) sh = OpenShared(true);
@@ -1045,6 +1216,9 @@ static int RunHooker() {
             SetGlobalHook(sh->hookerRun != 0);  // follows the main app (and game mode)
             std::wstring want = RegGetStr(HKEY_CURRENT_USER, kRegKey, L"BrowserColor", L"");
             if (!want.empty() && want != lastBrowser) { HelperBrowserColors(want); lastBrowser = want; }
+            // Start menu folder image follows the theme colour (quick check; a full check runs every minute below)
+            if (RegGet(HKEY_CURRENT_USER, kRegKey, L"Installed", 0) && !RegGet(HKEY_CURRENT_USER, kRegKey, L"Restoring", 0))
+                EnsureStartFolder(RegGet(HKEY_CURRENT_USER, kRegKey, L"Color", 0) % kColorCount, false);
             // all-users shortcuts (Public Desktop, common Start Menu) need admin rights: tinted here
             if ((++ticks % 30) == 1 && RegGet(HKEY_CURRENT_USER, kRegKey, L"Installed", 0)) {
                 HANDLE m32 = OpenMutexW(SYNCHRONIZE, FALSE, L"BDNeon32_NeonBlackHookerMutex");  // keep the admin 32-bit partner alive
@@ -1052,6 +1226,7 @@ static int RunHooker() {
                 else StartHook32(L"NeonBlackHookerMutex");
                 TagDesktopFolders();  // as admin: Public Desktop and all users' Start Menu folders too
                 DWORD color = RegGet(HKEY_CURRENT_USER, kRegKey, L"Color", 0) % kColorCount;
+                if (!RegGet(HKEY_CURRENT_USER, kRegKey, L"Restoring", 0)) EnsureStartFolder(color, true);  // also after Windows Update
                 if (RegGet(HKEY_CURRENT_USER, kRegKey, L"AppIcons", 1)) {
                     TintLinks(true, color, color != lastIconColor);
                     lastIconColor = color;
@@ -1068,6 +1243,7 @@ static int RunHooker() {
     UntintLinks(true);              // and all-users shortcuts back to their own icons
     // Restore asked us to leave: once the main app has finished (Installed = 0), undo all-users folders too
     if (RegGet(HKEY_CURRENT_USER, kRegKey, L"Restoring", 0)) {  // only a real Restore, not an update/stop
+        RestoreStartFolder();  // Windows' own Start menu folder image back
         for (int i = 0; i < 30 && RegGet(HKEY_CURRENT_USER, kRegKey, L"Installed", 1); i++) Sleep(1000);
         UntagDesktopFolders();
     }
