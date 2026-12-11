@@ -782,6 +782,66 @@ static void DarkSysColors(DWORD color);
 static void OldSysColors();
 static void BrowserColors(DWORD color, bool undo);
 
+// Start menu / Action Center colour. Windows 10 paints Start with entry 4 of the accent palette, which for a bright
+// accent is a harsh, loud colour. We write our own palette: the light shades and the accent stay, the dark shades
+// (4..6) become a deep tint of the accent, so with transparency on Start is a soft, blurred, dark tinted glass.
+static const wchar_t* kAccentKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
+
+// 8 palette entries (R,G,B,A): 0..2 lighter shades, 3 the accent, 4..6 darker shades, 7 grey.
+// f = scale factor per entry (above 1 = brighter, clamped).
+static void WritePalette(BYTE r, BYTE g, BYTE b, const double f[7]) {
+    BYTE pal[32];
+    const BYTE c[3] = {r, g, b};
+    for (int e = 0; e < 7; e++) {
+        for (int i = 0; i < 3; i++) {
+            double v = c[i] * f[e];
+            if (f[e] > 1) v += (f[e] - 1) * 40;  // light shades also lift dark channels a little
+            pal[e * 4 + i] = (BYTE)(v > 255 ? 255 : v);
+        }
+        pal[e * 4 + 3] = 0xFF;
+    }
+    pal[28] = 0x88, pal[29] = 0x88, pal[30] = 0x88, pal[31] = 0x00;
+    RegSetKeyValueW(HKEY_CURRENT_USER, kAccentKey, L"AccentPalette", REG_BINARY, pal, 32);
+    auto abgr = [](const BYTE* p) { return (DWORD)0xFF000000 | (p[2] << 16) | (p[1] << 8) | p[0]; };
+    RegPut(HKEY_CURRENT_USER, kAccentKey, L"StartColorMenu", abgr(pal + 16));
+    RegPut(HKEY_CURRENT_USER, kAccentKey, L"AccentColorMenu", abgr(pal + 12));
+}
+
+static void SoftStartColors(DWORD color) {
+    const ColorDef& k = kColors[color];
+    const double f[7] = {1.42, 1.27, 1.14, 1.0, 0.24, 0.14, 0.09};  // 4..6 = deep tint for Start / Action Center
+    WritePalette(k.r, k.g, k.b, f);
+}
+// true when the Start menu palette is still ours (Windows rebuilds it when a .theme is applied or the accent changes)
+static bool StartColorsOk(DWORD color) {
+    const ColorDef& k = kColors[color];
+    BYTE pal[32];
+    DWORD sz = sizeof(pal);
+    if (RegGetValueW(HKEY_CURRENT_USER, kAccentKey, L"AccentPalette", RRF_RT_REG_BINARY, nullptr, pal, &sz) != ERROR_SUCCESS ||
+        sz != 32) return false;
+    return pal[16] == (BYTE)(k.r * 0.24) && pal[17] == (BYTE)(k.g * 0.24) && pal[18] == (BYTE)(k.b * 0.24) &&
+           pal[12] == k.r && pal[13] == k.g && pal[14] == k.b;
+}
+
+// Restore: a normal Windows-style palette built from the (restored) accent colour
+static void OldStartColors() {
+    DWORD a = RegGet(HKEY_CURRENT_USER, kDwm, L"AccentColor", 0xFFD77800);  // ABGR, default Windows blue
+    const double f[7] = {1.42, 1.27, 1.14, 1.0, 0.86, 0.72, 0.51};
+    WritePalette((BYTE)(a & 0xFF), (BYTE)((a >> 8) & 0xFF), (BYTE)((a >> 16) & 0xFF), f);
+}
+// Start menu reads its colours only when it starts; it restarts on its own after this.
+static void RestartStartMenu() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32W pe{sizeof(pe)};
+    if (snap == INVALID_HANDLE_VALUE) return;
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+        if (_wcsicmp(pe.szExeFile, L"StartMenuExperienceHost.exe") != 0) continue;
+        HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, pe.th32ProcessID);
+        if (h) { TerminateProcess(h, 0); CloseHandle(h); }
+    }
+    CloseHandle(snap);
+}
+
 static void ApplyLookNeon(Cfg c) {
     std::wstring dir = ThemeDir(c.color);
     std::wstring wp = dir + L"\\wallpaper.png";
@@ -793,13 +853,16 @@ static void ApplyLookNeon(Cfg c) {
     SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
     RegPut(HKEY_CURRENT_USER, kPersonalize, L"AppsUseLightTheme", 0);
     RegPut(HKEY_CURRENT_USER, kPersonalize, L"SystemUsesLightTheme", 0);
-    RegPut(HKEY_CURRENT_USER, kPersonalize, L"EnableTransparency", c.solid ? 0 : 1);
+    RegPut(HKEY_CURRENT_USER, kPersonalize, L"EnableTransparency", 1);  // Start menu blur; "Solid black" is done on the taskbar itself
     RegPut(HKEY_CURRENT_USER, kPersonalize, L"ColorPrevalence", c.accentBars ? 1 : 0);
     RegPut(HKEY_CURRENT_USER, kDwm, L"ColorPrevalence", c.accentBars ? 1 : 0);
     const ColorDef& k = kColors[c.color];
+    bool startChanged = RegGet(HKEY_CURRENT_USER, kRegKey, L"SoftStartColor", 99) != c.color;
+    SoftStartColors(c.color);
     if (c.allApps) DarkSysColors(c.color);  // classic apps (Notepad, Task Manager, dialogs) go dark too
     else { OldSysColors(); SetHighlight(k.r, k.g, k.b, k.r, k.g, k.b); }
     Broadcast();
+    if (startChanged) { RestartStartMenu(); RegPut(HKEY_CURRENT_USER, kRegKey, L"SoftStartColor", c.color); }
     RegPut(HKEY_CURRENT_USER, kRegKey, L"OldLookActive", 0);
 }
 
@@ -823,7 +886,10 @@ static void ApplyLookOld() {
     ParseRgb(RegGetStr(HKEY_CURRENT_USER, kOldKey, L"Hilight", L"0 120 215"), r, g, b);
     ParseRgb(RegGetStr(HKEY_CURRENT_USER, kOldKey, L"HotTrackingColor", L"0 102 204"), hr, hg, hb);
     SetHighlight(r, g, b, hr, hg, hb);
+    OldStartColors();
     Broadcast();
+    RestartStartMenu();
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, kRegKey, L"SoftStartColor");
     RegPut(HKEY_CURRENT_USER, kRegKey, L"OldLookActive", 1);
 }
 
@@ -832,10 +898,11 @@ struct ACCENTPOLICY { int state; int flags; DWORD color; int anim; };
 struct WCADATA { int attr; void* data; SIZE_T size; };
 typedef BOOL(WINAPI* SetWCA)(HWND, WCADATA*);
 
-static void SetTaskbarAccent(HWND h, int state) {
+// state 0 = Windows default, 1 = opaque colour (AABBGGRR), 2 = fully clear
+static void SetTaskbarAccent(HWND h, int state, DWORD color = 0) {
     static SetWCA fn = (SetWCA)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute");
     if (!fn || !h) return;
-    ACCENTPOLICY p = {state, state ? 2 : 0, 0x00000000, 0};
+    ACCENTPOLICY p = {state, state ? 2 : 0, color, 0};
     WCADATA d = {19, &p, sizeof(p)};
     fn(h, &d);
 }
@@ -1161,6 +1228,15 @@ static void Worker() {
 
         TaskbarParts t = FindTaskbar();
         bool active = !gInGame;
+        // soft Start menu colour: put it back if Windows rebuilt the accent palette (about every 5 s)
+        if (gInstalled && active && (tick % 10) == 3 && gCfg.color < (DWORD)kColorCount &&
+            !RegGet(HKEY_CURRENT_USER, kRegKey, L"OldLookActive", 0) && !RegGet(HKEY_CURRENT_USER, kRegKey, L"Restoring", 0) &&
+            !StartColorsOk(gCfg.color)) {
+            SoftStartColors(gCfg.color);
+            Broadcast();
+            RestartStartMenu();
+            RegPut(HKEY_CURRENT_USER, kRegKey, L"SoftStartColor", gCfg.color);
+        }
         if (t.tray && gInstalled && t.tray != gInjectedTray) InjectHook(t.tray);  // first run / explorer restarted
         // new folders on the Desktop get the Neon icon too (about once a minute)
         if (gInstalled && active && (tick % 120) == 1 && RegGet(HKEY_CURRENT_USER, kRegKey, L"IconsApplied", 0)) {
@@ -1176,6 +1252,14 @@ static void Worker() {
         SyncShared();
         if (t.tray && !FullscreenInFront()) {
             if (gClear && active) { SetTaskbarAccent(t.tray, 2); wasClear = true; }
+            else if (gCfg.solid && active) {
+                // "Solid black": transparency stays on for the blurred Start menu, so make only the taskbar opaque
+                const ColorDef& k = kColors[gCfg.color < (DWORD)kColorCount ? gCfg.color : 0];
+                DWORD col = gCfg.accentBars ? (0xFF000000 | ((DWORD)(k.b * 0.24) << 16) | ((DWORD)(k.g * 0.24) << 8) | (DWORD)(k.r * 0.24))
+                                            : 0xFF0A0A0C;
+                SetTaskbarAccent(t.tray, 1, col);
+                wasClear = true;
+            }
             else if (wasClear) {
                 SetTaskbarAccent(t.tray, 0);
                 SendMessageTimeoutW(t.tray, WM_THEMECHANGED, 0, 0, SMTO_ABORTIFHUNG, 1000, nullptr);
